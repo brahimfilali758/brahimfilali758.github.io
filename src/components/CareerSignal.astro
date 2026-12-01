@@ -1,0 +1,193 @@
+---
+import type { Content, Domain } from '../data/types';
+interface Props { c: Content }
+const { c } = Astro.props;
+const order: Domain[] = ['signal', 'software', 'llm'];
+const years = [2021, 2022, 2023, 2024, 2025, 2026];
+---
+<figure class="signal" data-signal>
+  <div class="scope">
+    <canvas aria-hidden="true"></canvas>
+    <ol class="axis" aria-hidden="true">
+      {years.map((y) => <li style={`--x:${(y - 2021) / 6}`}>{y}</li>)}
+    </ol>
+  </div>
+  <figcaption>{c.hero.hint}</figcaption>
+  <ul class="components">
+    {order.map((d) => (
+      <li>
+        <button type="button" data-domain={d} aria-pressed="false">
+          <svg class="glyph" viewBox="0 0 40 12" aria-hidden="true"><path d={
+            d === 'signal' ? 'M0 6 Q2.5 0 5 6 T10 6 T15 6 T20 6 T25 6 T30 6 T35 6 T40 6'
+            : d === 'software' ? 'M0 6 Q5 -2 10 6 T20 6 T30 6 T40 6'
+            : 'M0 6 Q1.25 2 2.5 6 T5 6 T7.5 6 T10 6 T12.5 6 T15 6 T17.5 6 T20 6 T22.5 6 T25 6 T27.5 6 T30 6 T32.5 6 T35 6 T37.5 6 T40 6'
+          } /></svg>
+          <span class="name">{c.components[d].name}</span>
+          <span class="since">{c.components[d].since}</span>
+          <span class="text">{c.components[d].text}</span>
+        </button>
+      </li>
+    ))}
+  </ul>
+</figure>
+
+<script>
+  type D = 'signal' | 'software' | 'llm';
+  // x axis is time in years from 2021.0 to 2027.0
+  const T0 = 2021, T1 = 2027, NOW = 2026.92;
+  const comps: Record<D, { from: number; to: number; f: number; a: number }> = {
+    signal:   { from: 2021.0, to: 2022.7, f: 7,  a: 0.55 },
+    software: { from: 2022.85, to: NOW,   f: 2.6, a: 0.7 },
+    llm:      { from: 2026.5, to: NOW,    f: 16, a: 0.4 },
+  };
+  const smooth = (e0: number, e1: number, x: number) => {
+    const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
+    return t * t * (3 - 2 * t);
+  };
+  const env = (t: number, from: number, to: number) =>
+    smooth(from - 0.08, from + 0.25, t) * (1 - smooth(to - 0.02, to + 0.04, t));
+  const value = (d: D, t: number, phase: number) => {
+    const c = comps[d];
+    // the signal component chirps slightly, like the vibrations it was about
+    const chirp = d === 'signal' ? 1 + 0.25 * (t - c.from) : 1;
+    // software grows with experience
+    const grow = d === 'software' ? 0.55 + 0.45 * Math.min(1, (t - c.from) / (c.to - c.from)) : 1;
+    return c.a * grow * env(t, c.from, c.to) * Math.sin(2 * Math.PI * c.f * chirp * (t - T0) + phase * (d === 'llm' ? 2 : 1));
+  };
+
+  for (const root of document.querySelectorAll<HTMLElement>('[data-signal]')) {
+    const canvas = root.querySelector('canvas')!;
+    const ctx = canvas.getContext('2d')!;
+    const buttons = [...root.querySelectorAll<HTMLButtonElement>('button[data-domain]')];
+    let active: D | null = null;
+    let pinned: D | null = null;
+    let phase = 0;
+    const reduce = matchMedia('(prefers-reduced-motion: reduce)');
+
+    const resize = () => {
+      const r = canvas.getBoundingClientRect();
+      const dpr = Math.min(2, devicePixelRatio || 1);
+      canvas.width = Math.round(r.width * dpr);
+      canvas.height = Math.round(r.height * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      draw();
+    };
+
+    function trace(fn: (t: number) => number, w: number, h: number, upTo: number) {
+      ctx.beginPath();
+      const steps = Math.round(w * 1.5);
+      for (let i = 0; i <= steps; i++) {
+        const t = T0 + (i / steps) * (T1 - T0);
+        if (t > upTo) break;
+        const x = (i / steps) * w;
+        const y = h / 2 - fn(t) * (h / 2) * 0.82;
+        i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+      }
+      ctx.stroke();
+    }
+
+    function draw() {
+      const w = canvas.clientWidth, h = canvas.clientHeight;
+      const css = getComputedStyle(root);
+      const accent = css.getPropertyValue('--accent').trim();
+      const faint = css.getPropertyValue('--rule').trim();
+      const muted = css.getPropertyValue('--muted').trim();
+      ctx.clearRect(0, 0, w, h);
+
+      // year gridlines
+      ctx.strokeStyle = faint; ctx.lineWidth = 1;
+      for (let y = 2021; y <= 2027; y++) {
+        const x = Math.round(((y - T0) / (T1 - T0)) * w) + 0.5;
+        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
+      }
+      ctx.beginPath(); ctx.moveTo(0, h / 2 + 0.5); ctx.lineTo(w, h / 2 + 0.5); ctx.stroke();
+
+      const sum = (t: number) => value('signal', t, phase) + value('software', t, phase) + value('llm', t, phase);
+      ctx.lineJoin = 'round';
+      if (active) {
+        ctx.strokeStyle = muted; ctx.globalAlpha = 0.35; ctx.lineWidth = 1.25;
+        trace(sum, w, h, NOW);
+        ctx.globalAlpha = 1; ctx.strokeStyle = accent; ctx.lineWidth = 2.25;
+        trace((t) => value(active!, t, phase), w, h, NOW);
+      } else {
+        ctx.strokeStyle = accent; ctx.lineWidth = 2;
+        trace(sum, w, h, NOW);
+      }
+      // "now" marker
+      const nx = ((NOW - T0) / (T1 - T0)) * w;
+      ctx.fillStyle = accent;
+      ctx.beginPath(); ctx.arc(nx, h / 2 - sum(NOW) * (h / 2) * 0.82, 3.5, 0, Math.PI * 2); ctx.fill();
+    }
+
+    const setActive = (d: D | null) => {
+      active = d;
+      buttons.forEach((b) => b.toggleAttribute('data-active', b.dataset.domain === d));
+      draw();
+    };
+    buttons.forEach((b) => {
+      const d = b.dataset.domain as D;
+      b.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse') setActive(d); });
+      b.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') setActive(pinned); });
+      b.addEventListener('focus', () => setActive(d));
+      b.addEventListener('blur', () => setActive(pinned));
+      b.addEventListener('click', () => {
+        pinned = pinned === d ? null : d;
+        buttons.forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.domain === pinned)));
+        setActive(pinned);
+      });
+    });
+
+    new ResizeObserver(resize).observe(canvas);
+    new MutationObserver(draw).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+
+    let last = 0;
+    const loop = (ts: number) => {
+      if (!reduce.matches && document.visibilityState === 'visible') {
+        phase += Math.min(50, ts - last) * 0.0012;
+        draw();
+      }
+      last = ts;
+      requestAnimationFrame(loop);
+    };
+    requestAnimationFrame((ts) => { last = ts; loop(ts); });
+  }
+</script>
+
+<style>
+  .signal { margin: 0; }
+  .scope { position: relative; padding-bottom: 1.6rem; }
+  canvas { display: block; width: 100%; height: clamp(150px, 26vw, 240px); }
+  .axis { list-style: none; margin: 0; padding: 0; position: absolute; inset: auto 0 0 0; height: 1.4rem; }
+  .axis li {
+    position: absolute; left: calc(var(--x) * 100%); bottom: 0;
+    padding-left: 0.3rem; font-size: var(--step--1); color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  figcaption { margin-top: 0.75rem; font-size: var(--step--1); color: var(--muted); }
+  .components {
+    list-style: none; padding: 0; margin: 1rem 0 0;
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 0;
+    border-top: 1px solid var(--rule);
+  }
+  .components li + li button { border-left: 1px solid var(--rule); }
+  button {
+    all: unset; box-sizing: border-box; cursor: pointer; display: grid; gap: 0.2rem;
+    width: 100%; height: 100%; padding: 0.9rem 1rem 1rem; align-content: start;
+    transition: background-color 160ms ease;
+  }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  button[data-active], button[aria-pressed='true'] { background: var(--accent-wash); }
+  .glyph { width: 40px; height: 12px; margin-bottom: 0.35rem; }
+  .glyph path { fill: none; stroke: var(--muted); stroke-width: 1.5; }
+  button[data-active] .glyph path, button[aria-pressed='true'] .glyph path { stroke: var(--accent); }
+  .name { font-weight: 650; }
+  .since { font-size: var(--step--1); color: var(--muted); font-variant-numeric: tabular-nums; }
+  .text { font-size: var(--step--1); color: var(--ink-2); margin-top: 0.25rem; }
+  @media (max-width: 720px) {
+    .components { grid-template-columns: 1fr; }
+    .components li + li button { border-left: 0; border-top: 1px solid var(--rule); }
+    .text { display: none; }
+    button { grid-template-columns: auto 1fr auto; align-items: center; gap: 0.75rem; padding: 0.7rem 0.25rem; }
+    .glyph { margin: 0; }
+  }
+</style>
